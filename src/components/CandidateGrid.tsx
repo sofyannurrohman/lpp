@@ -7,7 +7,6 @@ interface CandidateGridProps {
   receipt: VoteReceipt | null;
   onInspect: (candidate: Candidate) => void;
   onVoteClick: (candidate: Candidate) => void;
-  onViewResults: () => void;
 }
 
 export function CandidateGrid({
@@ -15,7 +14,6 @@ export function CandidateGrid({
   receipt,
   onInspect,
   onVoteClick,
-  onViewResults,
 }: CandidateGridProps) {
   const chosenCandidate = receipt
     ? candidates.find((c) => c.id === receipt.candidateId)
@@ -23,13 +21,7 @@ export function CandidateGrid({
 
   return (
     <section id="kandidat-section" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-12">
-      {receipt && (
-        <VoteReceiptBanner
-          receipt={receipt}
-          candidate={chosenCandidate}
-          onViewResults={onViewResults}
-        />
-      )}
+      {receipt && <VoteReceiptBanner receipt={receipt} candidate={chosenCandidate} />}
 
       <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -46,8 +38,8 @@ export function CandidateGrid({
 
         <p className="text-xs font-medium text-[#0B5D2E]/80 sm:text-right">
           {receipt
-            ? 'Hak suara pada browser ini telah digunakan.'
-            : 'Pilih 1 kandidat terbaik • 1 browser = 1 suara'}
+            ? 'Hak suara pada perangkat ini telah digunakan.'
+            : 'Pilih 1 kandidat terbaik • 1 perangkat & 1 email = 1 suara'}
         </p>
       </div>
 

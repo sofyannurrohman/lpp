@@ -1,4 +1,4 @@
-import { BarChart3, CheckCircle2, ShieldCheck, Users } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, Users } from 'lucide-react';
 import { ORGANIZATION_INFO } from '../data/seedCandidates';
 import type { AppTab } from '../types/election';
 
@@ -10,7 +10,6 @@ interface NavbarProps {
 
 const NAV_ITEMS: { id: AppTab; label: string; icon: typeof Users }[] = [
   { id: 'candidates', label: 'Kandidat & Pilih', icon: Users },
-  { id: 'results', label: 'Hasil Suara', icon: BarChart3 },
   { id: 'admin', label: 'Panel Panitia', icon: ShieldCheck },
 ];
 

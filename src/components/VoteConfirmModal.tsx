@@ -1,20 +1,33 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Vote, X } from 'lucide-react';
-import type { Candidate, VoterMetadata } from '../types/election';
+import { AlertTriangle, CheckCircle2, KeyRound, Mail, User, Vote, X } from 'lucide-react';
+import { validateEmailFormat } from '../store/useElectionStore';
+import type { Candidate, VoteReceipt, VoterMetadata } from '../types/election';
 
 interface VoteConfirmModalProps {
   candidate: Candidate | null;
+  deviceToken: string;
   onCancel: () => void;
-  onConfirm: (candidateId: number, meta?: VoterMetadata) => void;
+  onConfirm: (candidateId: number, meta: VoterMetadata) => { receipt: VoteReceipt | null; error?: string };
 }
 
-export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirmModalProps) {
+export function VoteConfirmModal({
+  candidate,
+  deviceToken,
+  onCancel,
+  onConfirm,
+}: VoteConfirmModalProps) {
   const [voterName, setVoterName] = useState('');
+  const [voterEmail, setVoterEmail] = useState('');
   const [voterRt, setVoterRt] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setVoterName('');
+    setVoterEmail('');
     setVoterRt('');
+    setErrorMsg('');
+    setIsSubmitting(false);
   }, [candidate?.id]);
 
   useEffect(() => {
@@ -30,7 +43,34 @@ export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirm
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onConfirm(candidate.id, { voterName, voterRt });
+    if (isSubmitting) return;
+
+    const cleanedName = voterName.trim();
+    const cleanedEmail = voterEmail.trim();
+
+    if (cleanedName.length < 2) {
+      setErrorMsg('Nama lengkap wajib diisi (minimal 2 karakter).');
+      return;
+    }
+
+    if (!validateEmailFormat(cleanedEmail)) {
+      setErrorMsg('Masukkan alamat email yang valid (contoh: nama@gmail.com).');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg('');
+
+    const outcome = onConfirm(candidate.id, {
+      voterName: cleanedName,
+      voterEmail: cleanedEmail,
+      voterRt,
+    });
+
+    if (outcome.error) {
+      setErrorMsg(outcome.error);
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -43,14 +83,15 @@ export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirm
     >
       <form
         onSubmit={handleSubmit}
+        noValidate
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[#0B5D2E]/10 bg-[#063B1C] px-6 py-4 text-white">
           <div className="flex items-center gap-2.5">
             <Vote className="h-5 w-5 text-[#FACC15]" />
             <h3 id="vote-confirm-title" className="font-display text-lg font-bold">
-              Konfirmasi Pilihan Anda
+              Konfirmasi Pilihan & Identitas Pemilih
             </h3>
           </div>
           <button
@@ -63,7 +104,7 @@ export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirm
           </button>
         </div>
 
-        <div className="space-y-5 p-6">
+        <div className="space-y-4 p-6">
           <div className="flex items-center gap-4 rounded-2xl border border-[#0B5D2E]/15 bg-[#F6FAF7] p-4">
             <img
               src={candidate.photoUrl}
@@ -81,20 +122,62 @@ export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirm
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between rounded-xl border border-[#0B5D2E]/15 bg-[#E8F5ED]/60 px-3.5 py-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#063B1C]">
+              <KeyRound className="h-3.5 w-3.5 text-[#0B5D2E]" />
+              Token Unik Perangkat
+            </span>
+            <code className="rounded-md bg-white px-2 py-0.5 font-mono font-bold text-[#0B5D2E] ring-1 ring-[#0B5D2E]/15">
+              {deviceToken}
+            </code>
+          </div>
+
+          <div className="space-y-3">
             <div>
               <label htmlFor="voter-name" className="block text-xs font-semibold text-[#063B1C]">
-                Nama Pemilih <span className="font-normal text-slate-400">(Opsional)</span>
+                Nama Lengkap <span className="text-red-600">*</span>
               </label>
-              <input
-                id="voter-name"
-                type="text"
-                value={voterName}
-                onChange={(e) => setVoterName(e.target.value)}
-                placeholder="Untuk bukti partisipasi"
-                maxLength={60}
-                className="mt-1 w-full rounded-xl border border-[#0B5D2E]/20 bg-white px-3 py-2 text-sm text-[#063B1C] outline-none focus:border-[#0B5D2E] focus:ring-2 focus:ring-[#0B5D2E]/15"
-              />
+              <div className="relative mt-1">
+                <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#0B5D2E]/55" />
+                <input
+                  id="voter-name"
+                  type="text"
+                  required
+                  value={voterName}
+                  onChange={(e) => {
+                    setVoterName(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder="Masukkan nama lengkap Anda"
+                  maxLength={60}
+                  className="w-full rounded-xl border border-[#0B5D2E]/20 bg-white py-2.5 pr-3 pl-9 text-sm text-[#063B1C] outline-none focus:border-[#0B5D2E] focus:ring-2 focus:ring-[#0B5D2E]/15"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="voter-email" className="block text-xs font-semibold text-[#063B1C]">
+                Alamat Email Aktif <span className="text-red-600">*</span>
+              </label>
+              <div className="relative mt-1">
+                <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#0B5D2E]/55" />
+                <input
+                  id="voter-email"
+                  type="email"
+                  required
+                  value={voterEmail}
+                  onChange={(e) => {
+                    setVoterEmail(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder="contoh: warga@gmail.com"
+                  maxLength={90}
+                  className="w-full rounded-xl border border-[#0B5D2E]/20 bg-white py-2.5 pr-3 pl-9 text-sm text-[#063B1C] outline-none focus:border-[#0B5D2E] focus:ring-2 focus:ring-[#0B5D2E]/15"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-[#0D2115]/60">
+                1 alamat email &amp; 1 token perangkat hanya berlaku untuk 1 kali memilih.
+              </p>
             </div>
 
             <div>
@@ -113,10 +196,20 @@ export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirm
             </div>
           </div>
 
+          {errorMsg && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
           <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300/60 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-950">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <p>
-              Suara akan disimpan secara lokal di browser ini dan <strong>tidak dapat diubah</strong> setelah dikonfirmasi (1 browser = 1 kali memilih).
+              Suara akan dikunci ke email dan token perangkat ini dan <strong>tidak dapat diubah atau diulang</strong> setelah dikonfirmasi.
             </p>
           </div>
         </div>
@@ -131,7 +224,8 @@ export function VoteConfirmModal({ candidate, onCancel, onConfirm }: VoteConfirm
           </button>
           <button
             type="submit"
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0B5D2E] px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-[#063B1C]"
+            disabled={isSubmitting}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0B5D2E] px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-[#063B1C] disabled:opacity-60"
           >
             <CheckCircle2 className="h-4 w-4 text-[#FACC15]" />
             Sah! Kirim Pilihan Saya

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SEED_CANDIDATES } from '../data/seedCandidates';
 import type {
   Candidate,
@@ -6,11 +6,47 @@ import type {
   ElectionState,
   VoteReceipt,
   VoterMetadata,
+  VoterRecord,
 } from '../types/election';
+import {
+  clearDeviceLock,
+  generateDeviceToken,
+  readAsyncDeviceLock,
+  readSyncDeviceLock,
+  writeDeviceLock,
+} from './deviceLock';
 
 export const STORAGE_KEY = 'kuncup_melati_election_v1';
-export const DEFAULT_ADMIN_PIN = '2027';
-const CURRENT_VERSION = 1;
+export const DEFAULT_ADMIN_PIN =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_PIN?.trim()) || '2027';
+const CURRENT_VERSION = 2;
+const SYNC_CHANNEL_NAME = 'kuncup_melati_sync';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function validateEmailFormat(email: string): boolean {
+  return EMAIL_REGEX.test(email.trim());
+}
+
+export function getCanonicalEmailKey(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex === -1) return normalized;
+
+  let local = normalized.slice(0, atIndex);
+  let domain = normalized.slice(atIndex + 1);
+
+  if (domain === 'gmail.com' || domain === 'googlemail.com') {
+    domain = 'gmail.com';
+    const plusIndex = local.indexOf('+');
+    if (plusIndex !== -1) {
+      local = local.slice(0, plusIndex);
+    }
+    local = local.replace(/\./g, '');
+  }
+
+  return `${local}@${domain}`;
+}
 
 function cloneSeedCandidates(): Candidate[] {
   return SEED_CANDIDATES.map((candidate) => ({
@@ -20,33 +56,76 @@ function cloneSeedCandidates(): Candidate[] {
   }));
 }
 
-export function createInitialState(): ElectionState {
+export function createInitialState(deviceToken: string = generateDeviceToken()): ElectionState {
   return {
     version: CURRENT_VERSION,
+    deviceToken,
     candidates: cloneSeedCandidates(),
     receipt: null,
+    voterRecords: [],
     showLiveResultsToPublic: true,
     adminPin: DEFAULT_ADMIN_PIN,
   };
 }
 
-export function loadElectionState(storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null): ElectionState {
+function recoverReceiptIntoState(state: ElectionState, recoveredReceipt: VoteReceipt | null): ElectionState {
+  if (!recoveredReceipt || state.receipt) return state;
+
+  const alreadyCounted = state.voterRecords.some((r) => r.receiptCode === recoveredReceipt.receiptCode);
+  const nextRecords: VoterRecord[] = alreadyCounted
+    ? state.voterRecords
+    : [
+        ...state.voterRecords,
+        {
+          receiptCode: recoveredReceipt.receiptCode,
+          voterName: recoveredReceipt.voterName,
+          voterEmail: recoveredReceipt.voterEmail,
+          canonicalEmail: getCanonicalEmailKey(recoveredReceipt.voterEmail),
+          voterRt: recoveredReceipt.voterRt,
+          deviceToken: recoveredReceipt.deviceToken,
+          candidateId: recoveredReceipt.candidateId,
+          candidateName: recoveredReceipt.candidateName,
+          candidateOrderNumber: recoveredReceipt.candidateOrderNumber,
+          votedAt: recoveredReceipt.votedAt,
+        },
+      ];
+
+  const nextCandidates = alreadyCounted
+    ? state.candidates
+    : state.candidates.map((c) =>
+        c.id === recoveredReceipt.candidateId && c.votes === 0 ? { ...c, votes: 1 } : c,
+      );
+
+  return {
+    ...state,
+    deviceToken: recoveredReceipt.deviceToken || state.deviceToken,
+    receipt: recoveredReceipt,
+    voterRecords: nextRecords,
+    candidates: nextCandidates,
+  };
+}
+
+export function loadElectionState(
+  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null,
+): ElectionState {
+  const isBrowserStorage = typeof window !== 'undefined' && storage === window.localStorage;
+  const syncLock = isBrowserStorage ? readSyncDeviceLock() : { deviceToken: generateDeviceToken(), receipt: null };
+
   if (!storage) {
-    return createInitialState();
+    return createInitialState(syncLock.deviceToken);
   }
 
   try {
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) {
-      return createInitialState();
+      return recoverReceiptIntoState(createInitialState(syncLock.deviceToken), syncLock.receipt);
     }
 
     const parsed = JSON.parse(raw) as Partial<ElectionState>;
     if (!parsed || !Array.isArray(parsed.candidates) || parsed.candidates.length !== SEED_CANDIDATES.length) {
-      return createInitialState();
+      return recoverReceiptIntoState(createInitialState(syncLock.deviceToken), syncLock.receipt);
     }
 
-    // Merge stored candidate fields onto seed structure so photoUrl/orderNumber stay authoritative
     const mergedCandidates = SEED_CANDIDATES.map((seed) => {
       const saved = parsed.candidates?.find((c) => c.id === seed.id);
       if (!saved) {
@@ -62,15 +141,31 @@ export function loadElectionState(storage: Pick<Storage, 'getItem'> | null = typ
       };
     });
 
-    return {
+    const parsedReceipt =
+      parsed.receipt && typeof parsed.receipt.candidateId === 'number' ? parsed.receipt : null;
+    const parsedRecords = Array.isArray(parsed.voterRecords) ? parsed.voterRecords : [];
+    const resolvedToken =
+      typeof parsed.deviceToken === 'string' && parsed.deviceToken.startsWith('KMDEV-')
+        ? parsed.deviceToken
+        : syncLock.deviceToken;
+
+    const baseState: ElectionState = {
       version: CURRENT_VERSION,
+      deviceToken: resolvedToken,
       candidates: mergedCandidates,
-      receipt: parsed.receipt && typeof parsed.receipt.candidateId === 'number' ? parsed.receipt : null,
-      showLiveResultsToPublic: typeof parsed.showLiveResultsToPublic === 'boolean' ? parsed.showLiveResultsToPublic : true,
-      adminPin: typeof parsed.adminPin === 'string' && parsed.adminPin.trim().length >= 4 ? parsed.adminPin.trim() : DEFAULT_ADMIN_PIN,
+      receipt: parsedReceipt,
+      voterRecords: parsedRecords,
+      showLiveResultsToPublic:
+        typeof parsed.showLiveResultsToPublic === 'boolean' ? parsed.showLiveResultsToPublic : true,
+      adminPin:
+        typeof parsed.adminPin === 'string' && parsed.adminPin.trim().length >= 4
+          ? parsed.adminPin.trim()
+          : DEFAULT_ADMIN_PIN,
     };
+
+    return recoverReceiptIntoState(baseState, syncLock.receipt);
   } catch {
-    return createInitialState();
+    return recoverReceiptIntoState(createInitialState(syncLock.deviceToken), syncLock.receipt);
   }
 }
 
@@ -83,6 +178,13 @@ export function saveElectionState(
     storage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota or private-mode write failures cleanly
+  }
+
+  if (typeof window !== 'undefined' && storage === window.localStorage) {
+    writeDeviceLock({
+      deviceToken: state.deviceToken,
+      receipt: state.receipt,
+    });
   }
 }
 
@@ -98,13 +200,47 @@ export function generateReceiptCode(): string {
 export function applyCastVote(
   state: ElectionState,
   candidateId: number,
-  meta?: VoterMetadata,
+  meta: VoterMetadata,
 ): { nextState: ElectionState; receipt: VoteReceipt | null; error?: string } {
-  if (state.receipt) {
+  const deviceAlreadyVoted =
+    state.receipt !== null ||
+    state.voterRecords.some((record) => record.deviceToken === state.deviceToken);
+
+  if (deviceAlreadyVoted) {
     return {
       nextState: state,
       receipt: state.receipt,
-      error: 'Browser ini sudah menggunakan hak suaranya.',
+      error: `Perangkat ini (${state.deviceToken}) sudah menggunakan hak suaranya.`,
+    };
+  }
+
+  const trimmedName = meta.voterName.trim();
+  if (trimmedName.length < 2) {
+    return {
+      nextState: state,
+      receipt: null,
+      error: 'Nama lengkap wajib diisi (minimal 2 karakter).',
+    };
+  }
+
+  const trimmedEmail = meta.voterEmail.trim().toLowerCase();
+  if (!validateEmailFormat(trimmedEmail)) {
+    return {
+      nextState: state,
+      receipt: null,
+      error: 'Format alamat email tidak valid.',
+    };
+  }
+
+  const canonicalEmail = getCanonicalEmailKey(trimmedEmail);
+  const emailAlreadyUsed = state.voterRecords.some(
+    (record) => record.canonicalEmail === canonicalEmail,
+  );
+  if (emailAlreadyUsed) {
+    return {
+      nextState: state,
+      receipt: null,
+      error: 'Email ini sudah digunakan untuk memilih. Tidak diperbolehkan double vote.',
     };
   }
 
@@ -117,20 +253,40 @@ export function applyCastVote(
     };
   }
 
+  const votedAt = new Date().toISOString();
+  const receiptCode = generateReceiptCode();
+  const voterRt = meta.voterRt?.trim() || undefined;
+
   const receipt: VoteReceipt = {
-    receiptCode: generateReceiptCode(),
+    receiptCode,
     candidateId: target.id,
     candidateName: target.name,
     candidateOrderNumber: target.orderNumber,
-    voterName: meta?.voterName?.trim() || undefined,
-    voterRt: meta?.voterRt?.trim() || undefined,
-    votedAt: new Date().toISOString(),
+    voterName: trimmedName,
+    voterEmail: trimmedEmail,
+    voterRt,
+    deviceToken: state.deviceToken,
+    votedAt,
+  };
+
+  const record: VoterRecord = {
+    receiptCode,
+    voterName: trimmedName,
+    voterEmail: trimmedEmail,
+    canonicalEmail,
+    voterRt,
+    deviceToken: state.deviceToken,
+    candidateId: target.id,
+    candidateName: target.name,
+    candidateOrderNumber: target.orderNumber,
+    votedAt,
   };
 
   const nextState: ElectionState = {
     ...state,
     candidates: state.candidates.map((c) => (c.id === candidateId ? { ...c, votes: c.votes + 1 } : c)),
     receipt,
+    voterRecords: [...state.voterRecords, record],
   };
 
   return { nextState, receipt };
@@ -166,14 +322,52 @@ export function formatResultsCsv(candidates: Candidate[]): string {
   return [header.join(','), ...rows].join('\n');
 }
 
+export function formatVoterRecordsCsv(records: VoterRecord[]): string {
+  const header = ['Kode Bukti', 'Nama Pemilih', 'Email', 'RT/Wilayah', 'Token Perangkat', 'Pilihan', 'Waktu'];
+  const rows = records.map((r) =>
+    [
+      r.receiptCode,
+      `"${r.voterName.replace(/"/g, '""')}"`,
+      `"${r.voterEmail.replace(/"/g, '""')}"`,
+      `"${(r.voterRt ?? '-').replace(/"/g, '""')}"`,
+      r.deviceToken,
+      `"${r.candidateOrderNumber}. ${r.candidateName.replace(/"/g, '""')}"`,
+      r.votedAt,
+    ].join(','),
+  );
+  return [header.join(','), ...rows].join('\n');
+}
+
 export function useElectionStore() {
   const [state, setState] = useState<ElectionState>(() => loadElectionState());
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
     saveElectionState(state);
+    try {
+      channelRef.current?.postMessage({ type: 'SYNC_STATE', state });
+    } catch {
+      // Ignore broadcast channel errors
+    }
   }, [state]);
 
-  // Sync across tabs in the same browser
+  // Recover device lock from IndexedDB if localStorage & cookies were cleared
+  useEffect(() => {
+    let active = true;
+    void readAsyncDeviceLock().then((idbLock) => {
+      if (!active || !idbLock) return;
+      if (idbLock.receipt) {
+        setState((prev) => recoverReceiptIntoState(prev, idbLock.receipt));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Sync across tabs in the same browser via storage events + BroadcastChannel
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === STORAGE_KEY) {
@@ -181,17 +375,35 @@ export function useElectionStore() {
       }
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      channelRef.current = channel;
+      channel.onmessage = (event) => {
+        if (event.data?.type === 'SYNC_STATE') {
+          setState(loadElectionState());
+        }
+      };
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      channelRef.current?.close();
+      channelRef.current = null;
+    };
   }, []);
 
-  const castVote = useCallback((candidateId: number, meta?: VoterMetadata) => {
-    let outcome: { receipt: VoteReceipt | null; error?: string } = { receipt: null };
+  const castVote = useCallback((candidateId: number, meta: VoterMetadata) => {
+    const check = applyCastVote(stateRef.current, candidateId, meta);
+    if (check.error) {
+      return { receipt: check.receipt, error: check.error };
+    }
     setState((prev) => {
       const result = applyCastVote(prev, candidateId, meta);
-      outcome = { receipt: result.receipt, error: result.error };
+      stateRef.current = result.nextState;
       return result.nextState;
     });
-    return outcome;
+    return { receipt: check.receipt };
   }, []);
 
   const updateCandidate = useCallback((candidateId: number, updates: CandidateEditableFields) => {
@@ -213,15 +425,21 @@ export function useElectionStore() {
   }, []);
 
   const resetVotesOnly = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      candidates: prev.candidates.map((c) => ({ ...c, votes: 0 })),
-      receipt: null,
-    }));
+    setState((prev) => {
+      const cleared = clearDeviceLock(prev.deviceToken);
+      return {
+        ...prev,
+        deviceToken: cleared.deviceToken,
+        candidates: prev.candidates.map((c) => ({ ...c, votes: 0 })),
+        receipt: null,
+        voterRecords: [],
+      };
+    });
   }, []);
 
   const resetAllToSeed = useCallback(() => {
-    setState(createInitialState());
+    const cleared = clearDeviceLock();
+    setState(createInitialState(cleared.deviceToken));
   }, []);
 
   const totalVotes = state.candidates.reduce((sum, c) => sum + c.votes, 0);

@@ -5,7 +5,6 @@ import { CandidateGrid } from './components/CandidateGrid';
 import { Footer } from './components/Footer';
 import { HeroSection } from './components/HeroSection';
 import { Navbar } from './components/Navbar';
-import { ResultsDashboard } from './components/ResultsDashboard';
 import { VoteConfirmModal } from './components/VoteConfirmModal';
 import { useElectionStore } from './store/useElectionStore';
 import type { AppTab, Candidate, VoterMetadata } from './types/election';
@@ -17,7 +16,6 @@ export function App() {
     hasVoted,
     castVote,
     updateCandidate,
-    togglePublicResults,
     updateAdminPin,
     resetVotesOnly,
     resetAllToSeed,
@@ -34,9 +32,12 @@ export function App() {
     });
   };
 
-  const handleConfirmVote = (candidateId: number, meta?: VoterMetadata) => {
-    castVote(candidateId, meta);
-    setConfirmCandidate(null);
+  const handleConfirmVote = (candidateId: number, meta: VoterMetadata) => {
+    const result = castVote(candidateId, meta);
+    if (!result.error) {
+      setConfirmCandidate(null);
+    }
+    return result;
   };
 
   return (
@@ -48,36 +49,24 @@ export function App() {
           <>
             <HeroSection
               candidateCount={state.candidates.length}
-              totalVotes={totalVotes}
               hasVoted={hasVoted}
+              deviceToken={state.deviceToken}
               onExploreCandidates={handleExploreCandidates}
-              onViewResults={() => setActiveTab('results')}
             />
             <CandidateGrid
               candidates={state.candidates}
               receipt={state.receipt}
               onInspect={setInspectCandidate}
               onVoteClick={setConfirmCandidate}
-              onViewResults={() => setActiveTab('results')}
             />
           </>
-        )}
-
-        {activeTab === 'results' && (
-          <ResultsDashboard
-            candidates={state.candidates}
-            totalVotes={totalVotes}
-            receipt={state.receipt}
-            showLiveResultsToPublic={state.showLiveResultsToPublic}
-            onGoToVote={() => setActiveTab('candidates')}
-          />
         )}
 
         {activeTab === 'admin' && (
           <AdminPanel
             state={state}
+            totalVotes={totalVotes}
             onUpdateCandidate={updateCandidate}
-            onTogglePublicResults={togglePublicResults}
             onUpdatePin={updateAdminPin}
             onResetVotesOnly={resetVotesOnly}
             onResetAllToSeed={resetAllToSeed}
@@ -97,6 +86,7 @@ export function App() {
 
       <VoteConfirmModal
         candidate={confirmCandidate}
+        deviceToken={state.deviceToken}
         onCancel={() => setConfirmCandidate(null)}
         onConfirm={handleConfirmVote}
       />

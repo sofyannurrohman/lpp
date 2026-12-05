@@ -2,22 +2,22 @@ import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Download,
-  Eye,
-  EyeOff,
   FileJson,
   KeyRound,
   RotateCcw,
   Save,
   ShieldCheck,
   Trash2,
+  Users,
 } from 'lucide-react';
-import { formatResultsCsv } from '../store/useElectionStore';
+import { formatResultsCsv, formatVoterRecordsCsv } from '../store/useElectionStore';
 import type { Candidate, CandidateEditableFields, ElectionState } from '../types/election';
+import { ResultsDashboard } from './ResultsDashboard';
 
 interface AdminPanelProps {
   state: ElectionState;
+  totalVotes: number;
   onUpdateCandidate: (id: number, updates: CandidateEditableFields) => void;
-  onTogglePublicResults: () => void;
   onUpdatePin: (newPin: string) => boolean;
   onResetVotesOnly: () => void;
   onResetAllToSeed: () => void;
@@ -35,8 +35,8 @@ function downloadTextFile(filename: string, content: string, mimeType: string) {
 
 export function AdminPanel({
   state,
+  totalVotes,
   onUpdateCandidate,
-  onTogglePublicResults,
   onUpdatePin,
   onResetVotesOnly,
   onResetAllToSeed,
@@ -77,7 +77,7 @@ export function AdminPanel({
       setPinError('');
       setPinInput('');
     } else {
-      setPinError('PIN salah. Default awal untuk panitia adalah 2027.');
+      setPinError('PIN salah. Hanya panitia berwenang yang dapat mengakses hasil suara.');
     }
   };
 
@@ -96,6 +96,11 @@ export function AdminPanel({
   const handleExportCsv = () => {
     const csv = formatResultsCsv(state.candidates);
     downloadTextFile('rekap-suara-kuncup-melati.csv', csv, 'text/csv;charset=utf-8;');
+  };
+
+  const handleExportVoterLogCsv = () => {
+    const csv = formatVoterRecordsCsv(state.voterRecords);
+    downloadTextFile('log-pemilih-kuncup-melati.csv', csv, 'text/csv;charset=utf-8;');
   };
 
   const handleExportJson = () => {
@@ -124,13 +129,10 @@ export function AdminPanel({
             <ShieldCheck className="h-7 w-7" />
           </div>
           <h2 className="mt-4 font-display text-2xl font-extrabold text-[#063B1C]">
-            Panel Panitia Pemilihan
+            Panel Panitia &amp; Hasil Suara
           </h2>
           <p className="mt-1.5 text-sm text-[#0D2115]/70">
-            Masukkan PIN lokal untuk mengedit Visi & Misi kandidat, ekspor rekap, atau reset simulasi.
-          </p>
-          <p className="mt-2 inline-block rounded-lg bg-[#FEFCE8] px-3 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-300/60">
-            PIN default awal: <code className="font-bold">2027</code>
+            Hasil perolehan suara bersifat rahasia. Masukkan PIN Panitia untuk melihat hasil suara, log pemilih, dan editor kandidat.
           </p>
 
           <div className="mt-5 text-left">
@@ -143,7 +145,7 @@ export function AdminPanel({
               inputMode="numeric"
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
-              placeholder="Masukkan PIN (contoh: 2027)"
+              placeholder="Masukkan PIN Panitia"
               className="mt-1 w-full rounded-xl border border-[#0B5D2E]/20 px-4 py-2.5 text-sm outline-none focus:border-[#0B5D2E] focus:ring-2 focus:ring-[#0B5D2E]/15"
             />
             {pinError && <p className="mt-1.5 text-xs font-medium text-red-600">{pinError}</p>}
@@ -170,10 +172,13 @@ export function AdminPanel({
             Mode Panitia Aktif
           </span>
           <h2 className="mt-2 font-display text-2xl font-extrabold text-[#063B1C] sm:text-3xl">
-            Pengaturan & Editor Kandidat
+            Hasil Suara, Log Pemilih &amp; Editor Kandidat
           </h2>
           <p className="mt-1 text-sm text-[#0D2115]/70">
-            Perubahan disimpan di <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">localStorage</code> browser ini. Gunakan Ekspor JSON jika ingin menyalin teks final ke source code.
+            Token perangkat saat ini:{' '}
+            <code className="rounded bg-[#E8F5ED] px-1.5 py-0.5 font-mono text-xs font-bold text-[#0B5D2E]">
+              {state.deviceToken}
+            </code>
           </p>
         </div>
 
@@ -186,49 +191,32 @@ export function AdminPanel({
         </button>
       </div>
 
-      {/* Controls & Export Strip */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className="rounded-2xl border border-[#0B5D2E]/12 bg-white p-5">
-          <h3 className="font-display text-base font-bold text-[#063B1C]">Visibilitas Hasil Publik</h3>
-          <p className="mt-1 text-xs text-[#0D2115]/70">
-            Atur apakah pengunjung yang belum memilih bisa langsung melihat tab Hasil Suara.
-          </p>
-          <button
-            type="button"
-            onClick={onTogglePublicResults}
-            className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
-              state.showLiveResultsToPublic
-                ? 'bg-[#E8F5ED] text-[#0B5D2E] ring-1 ring-[#0B5D2E]/25'
-                : 'bg-amber-50 text-amber-900 ring-1 ring-amber-300'
-            }`}
-          >
-            {state.showLiveResultsToPublic ? (
-              <>
-                <Eye className="h-4 w-4" />
-                Terbuka Untuk Publik
-              </>
-            ) : (
-              <>
-                <EyeOff className="h-4 w-4" />
-                Hanya Setelah Memilih
-              </>
-            )}
-          </button>
-        </div>
+      {/* Admin-Only Results Dashboard */}
+      <ResultsDashboard candidates={state.candidates} totalVotes={totalVotes} />
 
+      {/* Admin Export & Reset Controls */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-[#0B5D2E]/12 bg-white p-5">
-          <h3 className="font-display text-base font-bold text-[#063B1C]">Ekspor Data & Cadangan</h3>
+          <h3 className="font-display text-base font-bold text-[#063B1C]">Ekspor Data &amp; Cadangan</h3>
           <p className="mt-1 text-xs text-[#0D2115]/70">
-            Unduh rekap perolehan suara (.csv) atau konfigurasi Visi & Misi kandidat (.json).
+            Unduh rekap suara (.csv), log pemilih (.csv), atau konfigurasi Visi &amp; Misi (.json).
           </p>
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          <div className="mt-4 grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={handleExportCsv}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0B5D2E] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-[#063B1C]"
             >
               <Download className="h-3.5 w-3.5 text-[#FACC15]" />
-              Rekap CSV
+              Rekap Suara
+            </button>
+            <button
+              type="button"
+              onClick={handleExportVoterLogCsv}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#0B5D2E]/20 bg-[#F6FAF7] px-3 py-2.5 text-xs font-bold text-[#0B5D2E] transition hover:bg-[#E8F5ED]"
+            >
+              <Users className="h-3.5 w-3.5" />
+              Log Pemilih
             </button>
             <button
               type="button"
@@ -242,9 +230,9 @@ export function AdminPanel({
         </div>
 
         <div className="rounded-2xl border border-[#0B5D2E]/12 bg-white p-5">
-          <h3 className="font-display text-base font-bold text-[#063B1C]">Reset Simulasi Browser</h3>
+          <h3 className="font-display text-base font-bold text-[#063B1C]">Reset Simulasi Perangkat</h3>
           <p className="mt-1 text-xs text-[#0D2115]/70">
-            Bersihkan suara & bukti pilihan pada browser ini untuk pengujian ulang.
+            Menghapus suara, daftar email, serta kunci perangkat (`IndexedDB` &amp; `Cookie`) di browser ini.
           </p>
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
@@ -265,6 +253,53 @@ export function AdminPanel({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Voter Records Table */}
+      <div className="rounded-3xl border border-[#0B5D2E]/12 bg-white p-6 shadow-xs">
+        <h3 className="font-display text-lg font-extrabold text-[#063B1C]">
+          Log Pemilih Tercatat ({state.voterRecords.length})
+        </h3>
+        <p className="text-xs text-[#0D2115]/65">
+          Daftar pemilih yang sudah masuk pada perangkat/browser ini beserta email dan token perangkatnya.
+        </p>
+
+        {state.voterRecords.length === 0 ? (
+          <p className="mt-4 rounded-2xl bg-[#F6FAF7] p-4 text-center text-xs text-[#0D2115]/60">
+            Belum ada pemilih yang tercatat di browser ini.
+          </p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#0B5D2E]/10 text-[#0B5D2E]/80 uppercase">
+                  <th className="py-2 pr-3 font-bold">Kode</th>
+                  <th className="py-2 pr-3 font-bold">Nama</th>
+                  <th className="py-2 pr-3 font-bold">Email</th>
+                  <th className="py-2 pr-3 font-bold">Token Perangkat</th>
+                  <th className="py-2 pr-3 font-bold">Pilihan</th>
+                  <th className="py-2 font-bold">Waktu</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#0B5D2E]/8">
+                {state.voterRecords.map((rec) => (
+                  <tr key={rec.receiptCode} className="text-[#063B1C]">
+                    <td className="py-2.5 pr-3 font-mono font-bold text-[#0B5D2E]">{rec.receiptCode}</td>
+                    <td className="py-2.5 pr-3 font-semibold">{rec.voterName}</td>
+                    <td className="py-2.5 pr-3">{rec.voterEmail}</td>
+                    <td className="py-2.5 pr-3 font-mono text-[11px]">{rec.deviceToken}</td>
+                    <td className="py-2.5 pr-3 font-semibold">
+                      {rec.candidateOrderNumber}. {rec.candidateName}
+                    </td>
+                    <td className="py-2.5 text-[#0D2115]/70">
+                      {new Date(rec.votedAt).toLocaleString('id-ID')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Candidate Editor */}
