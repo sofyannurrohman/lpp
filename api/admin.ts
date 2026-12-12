@@ -7,7 +7,7 @@ import {
   sendJson,
   sendError,
   toVoterRecord,
-} from './_db';
+} from './_db.js';
 
 export default {
   async fetch(request: Request) {

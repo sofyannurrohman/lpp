@@ -6,7 +6,7 @@ import {
   getVoteSummary,
   sendJson,
   sendError,
-} from './_db';
+} from './_db.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
