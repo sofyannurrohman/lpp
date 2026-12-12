@@ -15,6 +15,7 @@ export function App() {
     totalVotes,
     hasVoted,
     castVote,
+    loadAdminData,
     updateCandidate,
     updateAdminPin,
     resetVotesOnly,
@@ -32,8 +33,8 @@ export function App() {
     });
   };
 
-  const handleConfirmVote = (candidateId: number, meta: VoterMetadata) => {
-    const result = castVote(candidateId, meta);
+  const handleConfirmVote = async (candidateId: number, meta: VoterMetadata) => {
+    const result = await castVote(candidateId, meta);
     if (!result.error) {
       setConfirmCandidate(null);
     }
@@ -68,6 +69,7 @@ export function App() {
             totalVotes={totalVotes}
             onUpdateCandidate={updateCandidate}
             onUpdatePin={updateAdminPin}
+            onLoadAdminData={loadAdminData}
             onResetVotesOnly={resetVotesOnly}
             onResetAllToSeed={resetAllToSeed}
           />

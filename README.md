@@ -4,10 +4,14 @@ Website Pemilihan Ketua **Karang Taruna / LPP Kuncup Melati Jengglong (Periode 2
 
 ## Fitur Utama
 
-- **Portal Profil & Voting (Frontend-Only DB)**: Menggunakan `localStorage` untuk menyimpan suara (1 browser = 1 suara), lengkap dengan bukti partisipasi (`KM27-XXXXXX`) dan penguncian voting ganda.
+- **Portal Profil & Voting**: Menyimpan suara bersama di Neon melalui Vercel Functions, lengkap dengan bukti partisipasi (`KM27-XXXXXX`) dan pencegahan suara ganda berdasarkan email serta token perangkat.
 - **Aset Resmi dari `banner.pdf`**: Logo LPP Kuncup Melati Jengglong (kiri), logo Pemilihan Ketua 2027–2029 (kanan), dan foto 6 kandidat resmi.
-- **Dasbor Hasil Suara**: Grafik rekapitulasi perolehan suara lokal secara real-time.
-- **Panel Panitia**: Dilindungi PIN lokal (default `2027`) untuk mengedit Visi, Misi, Tagline, dan Program Unggulan kandidat, mengatur visibilitas hasil publik, ekspor rekap CSV/JSON, serta reset simulasi.
+- **Dasbor Hasil Suara**: Grafik rekapitulasi bersama yang diperbarui berkala.
+- **Panel Panitia**: PIN diverifikasi server (default awal `2027`), dengan log pemilih bersama, ekspor rekap CSV/JSON, serta reset suara.
+
+## Konfigurasi Neon di Vercel
+
+Pastikan integrasi Neon menyediakan `DATABASE_URL` (atau `NEON_DATABASE_URL` / `POSTGRES_URL`) pada environment Production Vercel. Opsional, atur `ADMIN_PIN` untuk PIN awal panitia. Tabel database dibuat otomatis saat API pertama kali dipanggil.
 
 ## Menjalankan Secara Lokal
 

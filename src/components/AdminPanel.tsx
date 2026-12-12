@@ -18,9 +18,10 @@ interface AdminPanelProps {
   state: ElectionState;
   totalVotes: number;
   onUpdateCandidate: (id: number, updates: CandidateEditableFields) => void;
-  onUpdatePin: (newPin: string) => boolean;
-  onResetVotesOnly: () => void;
-  onResetAllToSeed: () => void;
+  onUpdatePin: (newPin: string) => Promise<boolean>;
+  onLoadAdminData: (pin: string) => Promise<{ ok: boolean; error?: string }>;
+  onResetVotesOnly: () => Promise<boolean>;
+  onResetAllToSeed: () => Promise<boolean>;
 }
 
 function downloadTextFile(filename: string, content: string, mimeType: string) {
@@ -38,12 +39,14 @@ export function AdminPanel({
   totalVotes,
   onUpdateCandidate,
   onUpdatePin,
+  onLoadAdminData,
   onResetVotesOnly,
   onResetAllToSeed,
 }: AdminPanelProps) {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [isCheckingPin, setIsCheckingPin] = useState(false);
 
   const [selectedId, setSelectedId] = useState<number>(state.candidates[0]?.id ?? 1);
   const selectedCandidate: Candidate | undefined = state.candidates.find((c) => c.id === selectedId);
@@ -56,6 +59,7 @@ export function AdminPanel({
 
   const [newPin, setNewPin] = useState('');
   const [pinFeedback, setPinFeedback] = useState('');
+  const [resetFeedback, setResetFeedback] = useState('');
 
   useEffect(() => {
     if (!selectedCandidate) return;
@@ -70,14 +74,17 @@ export function AdminPanel({
     setSaveFeedback('');
   };
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.trim() === state.adminPin) {
+    setIsCheckingPin(true);
+    const result = await onLoadAdminData(pinInput.trim());
+    setIsCheckingPin(false);
+    if (result.ok) {
       setIsUnlocked(true);
       setPinError('');
       setPinInput('');
     } else {
-      setPinError('PIN salah. Hanya panitia berwenang yang dapat mengakses hasil suara.');
+      setPinError(result.error || 'PIN salah. Hanya panitia berwenang yang dapat mengakses hasil suara.');
     }
   };
 
@@ -90,7 +97,7 @@ export function AdminPanel({
       missions: missionsText.split('\n').map((s) => s.trim()).filter(Boolean),
       programs: programsText.split('\n').map((s) => s.trim()).filter(Boolean),
     });
-    setSaveFeedback(`Data ${selectedCandidate.name} berhasil disimpan ke browser.`);
+    setSaveFeedback(`Data ${selectedCandidate.name} berhasil disimpan.`);
   };
 
   const handleExportCsv = () => {
@@ -108,14 +115,19 @@ export function AdminPanel({
     downloadTextFile('kandidat-kuncup-melati-seed.json', payload, 'application/json');
   };
 
-  const handleChangePin = (e: React.FormEvent) => {
+  const handleChangePin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (onUpdatePin(newPin)) {
+    if (await onUpdatePin(newPin)) {
       setPinFeedback('PIN Panitia berhasil diperbarui.');
       setNewPin('');
     } else {
-      setPinFeedback('PIN minimal 4 karakter.');
+      setPinFeedback('PIN minimal 4 karakter dan harus tersimpan ke server.');
     }
+  };
+
+  const handleReset = async (reset: () => Promise<boolean>) => {
+    setResetFeedback('');
+    setResetFeedback(await reset() ? 'Data suara bersama berhasil dihapus.' : 'Reset gagal. Coba buka kembali panel panitia.');
   };
 
   if (!isUnlocked) {
@@ -156,7 +168,7 @@ export function AdminPanel({
             className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B5D2E] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#063B1C]"
           >
             <KeyRound className="h-4 w-4 text-[#FACC15]" />
-            Buka Panel Panitia
+            {isCheckingPin ? 'Memeriksa PIN...' : 'Buka Panel Panitia'}
           </button>
         </form>
       </section>
@@ -232,12 +244,12 @@ export function AdminPanel({
         <div className="rounded-2xl border border-[#0B5D2E]/12 bg-white p-5">
           <h3 className="font-display text-base font-bold text-[#063B1C]">Reset Simulasi Perangkat</h3>
           <p className="mt-1 text-xs text-[#0D2115]/70">
-            Menghapus suara, daftar email, serta kunci perangkat (`IndexedDB` &amp; `Cookie`) di browser ini.
+            Menghapus semua suara dan daftar pemilih dari database bersama.
           </p>
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={onResetVotesOnly}
+              onClick={() => void handleReset(onResetVotesOnly)}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -245,13 +257,14 @@ export function AdminPanel({
             </button>
             <button
               type="button"
-              onClick={onResetAllToSeed}
+              onClick={() => void handleReset(onResetAllToSeed)}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700 transition hover:bg-red-100"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Reset Default
             </button>
           </div>
+          {resetFeedback && <p className="mt-2 text-xs text-[#0B5D2E]">{resetFeedback}</p>}
         </div>
       </div>
 
@@ -261,12 +274,12 @@ export function AdminPanel({
           Log Pemilih Tercatat ({state.voterRecords.length})
         </h3>
         <p className="text-xs text-[#0D2115]/65">
-          Daftar pemilih yang sudah masuk pada perangkat/browser ini beserta email dan token perangkatnya.
+          Daftar pemilih yang sudah masuk ke database pemilihan bersama.
         </p>
 
         {state.voterRecords.length === 0 ? (
           <p className="mt-4 rounded-2xl bg-[#F6FAF7] p-4 text-center text-xs text-[#0D2115]/60">
-            Belum ada pemilih yang tercatat di browser ini.
+            Belum ada pemilih yang tercatat.
           </p>
         ) : (
           <div className="mt-4 overflow-x-auto">
@@ -343,7 +356,7 @@ export function AdminPanel({
             className="mt-4 rounded-2xl border border-[#0B5D2E]/12 bg-white p-4"
           >
             <label htmlFor="new-pin" className="block text-xs font-bold text-[#063B1C]">
-              Ubah PIN Panitia Lokal
+              Ubah PIN Panitia
             </label>
             <div className="mt-2 flex gap-2">
               <input

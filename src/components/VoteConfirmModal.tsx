@@ -7,7 +7,7 @@ interface VoteConfirmModalProps {
   candidate: Candidate | null;
   deviceToken: string;
   onCancel: () => void;
-  onConfirm: (candidateId: number, meta: VoterMetadata) => { receipt: VoteReceipt | null; error?: string };
+  onConfirm: (candidateId: number, meta: VoterMetadata) => Promise<{ receipt: VoteReceipt | null; error?: string }>;
 }
 
 export function VoteConfirmModal({
@@ -41,7 +41,7 @@ export function VoteConfirmModal({
 
   if (!candidate) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
 
@@ -61,14 +61,19 @@ export function VoteConfirmModal({
     setIsSubmitting(true);
     setErrorMsg('');
 
-    const outcome = onConfirm(candidate.id, {
-      voterName: cleanedName,
-      voterEmail: cleanedEmail,
-      voterRt,
-    });
+    try {
+      const outcome = await onConfirm(candidate.id, {
+        voterName: cleanedName,
+        voterEmail: cleanedEmail,
+        voterRt,
+      });
 
-    if (outcome.error) {
-      setErrorMsg(outcome.error);
+      if (outcome.error) {
+        setErrorMsg(outcome.error);
+        setIsSubmitting(false);
+      }
+    } catch {
+      setErrorMsg('Suara belum terkirim. Silakan coba lagi.');
       setIsSubmitting(false);
     }
   };

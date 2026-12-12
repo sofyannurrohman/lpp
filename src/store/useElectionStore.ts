@@ -343,6 +343,66 @@ export function useElectionStore() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const adminSessionPinRef = useRef('');
+
+  const applyRemoteVotes = useCallback((votes: Array<{ id: number; votes: number }>) => {
+    setState((prev) => ({
+      ...prev,
+      candidates: prev.candidates.map((candidate) => ({
+        ...candidate,
+        votes: votes.find((entry) => entry.id === candidate.id)?.votes ?? 0,
+      })),
+    }));
+  }, []);
+
+  const refreshVotes = useCallback(async () => {
+    try {
+      const response = await fetch('/api/votes');
+      if (!response.ok) return;
+      const data = (await response.json()) as { votes: Array<{ id: number; votes: number }> };
+      applyRemoteVotes(data.votes);
+    } catch {
+      // Keep locally saved data visible if the API is temporarily unavailable.
+    }
+  }, [applyRemoteVotes]);
+
+  const loadAdminData = useCallback(async (pin: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const localRecords = stateRef.current.voterRecords;
+      if (localRecords.length > 0) {
+        await fetch('/api/admin', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-admin-pin': pin,
+          },
+          body: JSON.stringify({ action: 'import_local_records', voterRecords: localRecords }),
+        });
+      }
+      const response = await fetch('/api/admin', { headers: { 'x-admin-pin': pin } });
+      const data = (await response.json()) as {
+        error?: string;
+        votes?: Array<{ id: number; votes: number }>;
+        voterRecords?: VoterRecord[];
+      };
+      if (!response.ok || !data.votes || !data.voterRecords) {
+        return { ok: false, error: data.error || 'Tidak dapat terhubung ke server panitia.' };
+      }
+      adminSessionPinRef.current = pin;
+      setState((prev) => ({
+        ...prev,
+        adminPin: pin,
+        voterRecords: data.voterRecords ?? [],
+        candidates: prev.candidates.map((candidate) => ({
+          ...candidate,
+          votes: data.votes?.find((entry) => entry.id === candidate.id)?.votes ?? 0,
+        })),
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Tidak dapat terhubung ke server. Periksa koneksi Neon di Vercel.' };
+    }
+  }, []);
 
   useEffect(() => {
     saveElectionState(state);
@@ -352,6 +412,12 @@ export function useElectionStore() {
       // Ignore broadcast channel errors
     }
   }, [state]);
+
+  useEffect(() => {
+    void refreshVotes();
+    const interval = window.setInterval(() => void refreshVotes(), 20000);
+    return () => window.clearInterval(interval);
+  }, [refreshVotes]);
 
   // Recover device lock from IndexedDB if localStorage & cookies were cleared
   useEffect(() => {
@@ -393,17 +459,53 @@ export function useElectionStore() {
     };
   }, []);
 
-  const castVote = useCallback((candidateId: number, meta: VoterMetadata) => {
+  const castVote = useCallback(async (candidateId: number, meta: VoterMetadata) => {
     const check = applyCastVote(stateRef.current, candidateId, meta);
     if (check.error) {
       return { receipt: check.receipt, error: check.error };
     }
-    setState((prev) => {
-      const result = applyCastVote(prev, candidateId, meta);
-      stateRef.current = result.nextState;
-      return result.nextState;
-    });
-    return { receipt: check.receipt };
+
+    try {
+      const response = await fetch('/api/votes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidateId,
+          ...meta,
+          deviceToken: stateRef.current.deviceToken,
+        }),
+      });
+      const data = (await response.json()) as {
+        error?: string;
+        receipt?: VoteReceipt;
+        votes?: Array<{ id: number; votes: number }>;
+      };
+      if (!response.ok || !data.receipt || !data.votes) {
+        return { receipt: null, error: data.error || 'Suara belum berhasil dikirim ke server.' };
+      }
+
+      const record: VoterRecord = {
+        ...data.receipt,
+        canonicalEmail: getCanonicalEmailKey(data.receipt.voterEmail),
+      };
+      const nextState: ElectionState = {
+        ...check.nextState,
+        receipt: data.receipt,
+        voterRecords: [...stateRef.current.voterRecords, record],
+        candidates: check.nextState.candidates.map((candidate) => ({
+          ...candidate,
+          votes: data.votes?.find((entry) => entry.id === candidate.id)?.votes ?? 0,
+        })),
+      };
+      stateRef.current = nextState;
+      setState(nextState);
+      return { receipt: data.receipt };
+    } catch {
+      return {
+        receipt: null,
+        error: 'Suara belum terkirim. Pastikan koneksi internet dan database Neon tersedia, lalu coba lagi.',
+      };
+    }
   }, []);
 
   const updateCandidate = useCallback((candidateId: number, updates: CandidateEditableFields) => {
@@ -417,14 +519,47 @@ export function useElectionStore() {
     }));
   }, []);
 
-  const updateAdminPin = useCallback((newPin: string) => {
+  const updateAdminPin = useCallback(async (newPin: string) => {
     const cleaned = newPin.trim();
-    if (cleaned.length < 4) return false;
+    if (cleaned.length < 4 || !adminSessionPinRef.current) return false;
+    try {
+      const response = await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminSessionPinRef.current,
+        },
+        body: JSON.stringify({ action: 'change_pin', newPin: cleaned }),
+      });
+      if (!response.ok) return false;
+    } catch {
+      return false;
+    }
+    adminSessionPinRef.current = cleaned;
     setState((prev) => ({ ...prev, adminPin: cleaned }));
     return true;
   }, []);
 
-  const resetVotesOnly = useCallback(() => {
+  const resetRemoteVotes = useCallback(async () => {
+    if (!adminSessionPinRef.current) return false;
+    try {
+      const response = await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminSessionPinRef.current,
+        },
+        body: JSON.stringify({ action: 'reset_votes' }),
+      });
+      if (!response.ok) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const resetVotesOnly = useCallback(async () => {
+    if (!(await resetRemoteVotes())) return false;
     setState((prev) => {
       const cleared = clearDeviceLock(prev.deviceToken);
       return {
@@ -435,12 +570,15 @@ export function useElectionStore() {
         voterRecords: [],
       };
     });
-  }, []);
+    return true;
+  }, [resetRemoteVotes]);
 
-  const resetAllToSeed = useCallback(() => {
+  const resetAllToSeed = useCallback(async () => {
+    if (!(await resetRemoteVotes())) return false;
     const cleared = clearDeviceLock();
     setState(createInitialState(cleared.deviceToken));
-  }, []);
+    return true;
+  }, [resetRemoteVotes]);
 
   const totalVotes = state.candidates.reduce((sum, c) => sum + c.votes, 0);
 
@@ -449,6 +587,7 @@ export function useElectionStore() {
     totalVotes,
     hasVoted: state.receipt !== null,
     castVote,
+    loadAdminData,
     updateCandidate,
     togglePublicResults,
     updateAdminPin,
