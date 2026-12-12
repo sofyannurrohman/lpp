@@ -4,6 +4,7 @@ import {
   createReceiptCode,
   getDatabase,
   getVoteSummary,
+  sendJson,
   sendError,
 } from './_db';
 
@@ -13,7 +14,7 @@ export default async function handler(req: any, res: any) {
   if (req.method === 'GET') {
     try {
       const sql = await getDatabase();
-      return res.status(200).json({ votes: await getVoteSummary(sql) });
+      return sendJson(res, 200, { votes: await getVoteSummary(sql) });
     } catch (error) {
       return sendError(res, error);
     }
@@ -21,7 +22,7 @@ export default async function handler(req: any, res: any) {
 
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'GET, POST');
-    return res.status(405).json({ error: 'Metode tidak diizinkan.' });
+    return sendJson(res, 405, { error: 'Metode tidak diizinkan.' });
   }
 
   const { candidateId, voterName, voterEmail, voterRt, deviceToken } = req.body ?? {};
@@ -31,7 +32,7 @@ export default async function handler(req: any, res: any) {
   const token = typeof deviceToken === 'string' ? deviceToken.trim() : '';
 
   if (!candidate || name.length < 2 || !EMAIL_REGEX.test(email) || !token.startsWith('KMDEV-')) {
-    return res.status(400).json({ error: 'Data pemilih atau kandidat tidak valid.' });
+    return sendJson(res, 400, { error: 'Data pemilih atau kandidat tidak valid.' });
   }
 
   try {
@@ -50,7 +51,7 @@ export default async function handler(req: any, res: any) {
       RETURNING receipt_code
     `;
 
-    return res.status(201).json({
+    return sendJson(res, 201, {
       receipt: {
         receiptCode: rows[0].receipt_code,
         candidateId: candidate.id,
@@ -66,7 +67,7 @@ export default async function handler(req: any, res: any) {
     });
   } catch (error) {
     if ((error as { code?: string })?.code === '23505') {
-      return res.status(409).json({
+      return sendJson(res, 409, {
         error: 'Email atau perangkat ini sudah digunakan untuk memilih.',
       });
     }

@@ -4,6 +4,7 @@ import {
   getDatabase,
   getVoteSummary,
   getVoterRecords,
+  sendJson,
   sendError,
   toVoterRecord,
 } from './_db';
@@ -11,7 +12,7 @@ import {
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET' && req.method !== 'POST') {
     res.setHeader('Allow', 'GET, POST');
-    return res.status(405).json({ error: 'Metode tidak diizinkan.' });
+    return sendJson(res, 405, { error: 'Metode tidak diizinkan.' });
   }
 
   try {
@@ -21,12 +22,12 @@ export default async function handler(req: any, res: any) {
       SELECT setting_value FROM election_settings WHERE setting_key = 'admin_pin'
     `;
     if (!settings[0] || pin !== settings[0].setting_value) {
-      return res.status(401).json({ error: 'PIN Panitia salah.' });
+      return sendJson(res, 401, { error: 'PIN Panitia salah.' });
     }
 
     if (req.method === 'GET') {
       const rows = await getVoterRecords(sql);
-      return res.status(200).json({
+      return sendJson(res, 200, {
         votes: await getVoteSummary(sql),
         voterRecords: rows.map((row) => toVoterRecord(row as Record<string, unknown>)),
       });
@@ -57,25 +58,25 @@ export default async function handler(req: any, res: any) {
           ) ON CONFLICT DO NOTHING
         `;
       }
-      return res.status(200).json({ ok: true });
+      return sendJson(res, 200, { ok: true });
     }
 
     if (action === 'change_pin') {
       const cleanedPin = typeof newPin === 'string' ? newPin.trim() : '';
-      if (cleanedPin.length < 4) return res.status(400).json({ error: 'PIN minimal 4 karakter.' });
+      if (cleanedPin.length < 4) return sendJson(res, 400, { error: 'PIN minimal 4 karakter.' });
       await sql`
         UPDATE election_settings SET setting_value = ${cleanedPin}
         WHERE setting_key = 'admin_pin'
       `;
-      return res.status(200).json({ ok: true });
+      return sendJson(res, 200, { ok: true });
     }
 
     if (action === 'reset_votes' || action === 'reset_all') {
       await sql`DELETE FROM election_votes`;
-      return res.status(200).json({ votes: await getVoteSummary(sql), voterRecords: [] });
+      return sendJson(res, 200, { votes: await getVoteSummary(sql), voterRecords: [] });
     }
 
-    return res.status(400).json({ error: 'Aksi panitia tidak dikenal.' });
+    return sendJson(res, 400, { error: 'Aksi panitia tidak dikenal.' });
   } catch (error) {
     return sendError(res, error);
   }

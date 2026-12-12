@@ -116,7 +116,13 @@ export function createReceiptCode() {
 export function sendError(res: any, error: unknown) {
   console.error('Election API error:', error);
   const missingDatabase = error instanceof Error && error.message.includes('belum terhubung');
-  return res.status(missingDatabase ? 503 : 500).json({
+  return sendJson(res, missingDatabase ? 503 : 500, {
     error: missingDatabase ? error.message : 'Terjadi kesalahan server saat menyimpan data.',
   });
+}
+
+export function sendJson(res: any, status: number, body: unknown) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(body));
 }
