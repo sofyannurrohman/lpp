@@ -1,5 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 
+let schemaInitialization: Promise<void> | null = null;
+
 export async function getDatabase() {
   const connectionString =
     process.env.DATABASE_URL ||
@@ -12,32 +14,39 @@ export async function getDatabase() {
   }
 
   const sql = neon(connectionString);
-  await sql`
-    CREATE TABLE IF NOT EXISTS election_votes (
-      id BIGSERIAL PRIMARY KEY,
-      receipt_code TEXT NOT NULL UNIQUE,
-      voter_name TEXT NOT NULL,
-      voter_email TEXT NOT NULL,
-      canonical_email TEXT NOT NULL UNIQUE,
-      voter_rt TEXT,
-      device_token TEXT NOT NULL UNIQUE,
-      candidate_id INTEGER NOT NULL CHECK (candidate_id BETWEEN 1 AND 6),
-      candidate_name TEXT NOT NULL,
-      candidate_order_number TEXT NOT NULL,
-      voted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `;
-  await sql`
-    CREATE TABLE IF NOT EXISTS election_settings (
-      setting_key TEXT PRIMARY KEY,
-      setting_value TEXT NOT NULL
-    )
-  `;
-  await sql`
-    INSERT INTO election_settings (setting_key, setting_value)
-    VALUES ('admin_pin', ${process.env.ADMIN_PIN?.trim() || process.env.VITE_ADMIN_PIN?.trim() || '2027'})
-    ON CONFLICT (setting_key) DO NOTHING
-  `;
+  if (!schemaInitialization) {
+    schemaInitialization = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS election_votes (
+          receipt_code TEXT PRIMARY KEY,
+          voter_name TEXT NOT NULL,
+          voter_email TEXT NOT NULL,
+          canonical_email TEXT NOT NULL UNIQUE,
+          voter_rt TEXT,
+          device_token TEXT NOT NULL UNIQUE,
+          candidate_id INTEGER NOT NULL CHECK (candidate_id BETWEEN 1 AND 6),
+          candidate_name TEXT NOT NULL,
+          candidate_order_number TEXT NOT NULL,
+          voted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS election_settings (
+          setting_key TEXT PRIMARY KEY,
+          setting_value TEXT NOT NULL
+        )
+      `;
+      await sql`
+        INSERT INTO election_settings (setting_key, setting_value)
+        VALUES ('admin_pin', ${process.env.ADMIN_PIN?.trim() || process.env.VITE_ADMIN_PIN?.trim() || '2027'})
+        ON CONFLICT (setting_key) DO NOTHING
+      `;
+    })().catch((error: unknown) => {
+      schemaInitialization = null;
+      throw error;
+    });
+  }
+  await schemaInitialization;
 
   return sql;
 }

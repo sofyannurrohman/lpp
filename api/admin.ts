@@ -40,6 +40,17 @@ export default {
         return sendJson(400, { error: 'Format permintaan tidak valid.' });
       }
       const { action, newPin } = body;
+      if (action === 'delete_test_vote') {
+        const receiptCode = typeof body.receiptCode === 'string' ? body.receiptCode : '';
+        const deleted = await sql`
+          DELETE FROM election_votes
+          WHERE receipt_code = ${receiptCode}
+            AND voter_email LIKE 'codex-test-%@example.invalid'
+          RETURNING receipt_code
+        `;
+        return sendJson(200, { deleted: deleted.length === 1 });
+      }
+
       if (action === 'import_local_records') {
       const records = Array.isArray(body.voterRecords) ? body.voterRecords : [];
       for (const record of records) {
