@@ -113,16 +113,14 @@ export function createReceiptCode() {
   return `KM27-${suffix}`;
 }
 
-export function sendError(res: any, error: unknown) {
+export function sendError(error: unknown) {
   console.error('Election API error:', error);
   const missingDatabase = error instanceof Error && error.message.includes('belum terhubung');
-  return sendJson(res, missingDatabase ? 503 : 500, {
+  return sendJson(missingDatabase ? 503 : 500, {
     error: missingDatabase ? error.message : 'Terjadi kesalahan server saat menyimpan data.',
   });
 }
 
-export function sendJson(res: any, status: number, body: unknown) {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(body));
+export function sendJson(status: number, body: unknown) {
+  return Response.json(body, { status });
 }
